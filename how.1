@@ -1,4 +1,4 @@
-.TH HOW 1 "December 2026" "how 0.1.0" "User Commands"
+.TH HOW 1 "December 2026" "how 0.2.0" "User Commands"
 .SH NAME
 how \- local-context AI command assistant and explainer
 .SH SYNOPSIS
@@ -47,7 +47,17 @@ Cancel and exit without running anything (default on Enter).
 .B c
 Copy the command to the system clipboard (\fBpbcopy\fR on macOS; \fBwl-copy\fR,
 \fBxclip\fR, or \fBxsel\fR on Linux).
+.TP
+.B e
+Edit the command before running. When invoked through the Zsh wrapper, \fBhow\fR
+pushes the command directly onto your live Zsh prompt buffer (\fBprint -z\fR) so
+you can tweak it and press Enter; otherwise it opens \fB$VISUAL\fR/\fB$EDITOR\fR.
 .RE
+.PP
+When input is piped into \fBhow\fR (for example
+\fIcat log.json | how 'extract just the IPs'\fR), \fBhow\fR samples the first
+2 KB of stdin so the model tailors a filter/pipeline command to that exact data
+format, then prompts \fB[c/e/n]\fR via \fI/dev/tty\fR.
 .SH OPTIONS
 .TP
 .B \-config \fIpath\fR

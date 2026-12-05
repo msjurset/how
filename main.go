@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -18,7 +19,9 @@ import (
 	"github.com/msjurset/how/internal/sysctx"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
+
+const maxStdinSampleBytes = 2048
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -161,9 +164,17 @@ func run(args []string) int {
 		return 0
 	}
 
+	// Sample piped stdin (up to 2KB) if stdin is not a terminal
+	pipedStdin := false
+	stdinSample := ""
+	if !isInteractiveStdin() {
+		pipedStdin = true
+		stdinSample = readStdinSample(os.Stdin, maxStdinSampleBytes)
+	}
+
 	// Single-token installed command, alias, or shell function detection (e.g. `how op` or `how mybrewapps`)
 	singleCmdHelp := ""
-	if !strings.ContainsAny(query, " \t\n") {
+	if !pipedStdin && !strings.ContainsAny(query, " \t\n") {
 		if shellDef := strings.TrimSpace(os.Getenv("HOW_SINGLE_SHELL_DEF")); shellDef != "" {
 			singleCmdHelp = shellDef
 		} else if snap.IsToolAvailable(query) {
@@ -174,7 +185,7 @@ func run(args []string) int {
 		}
 	}
 
-	resp, err := client.AskLocal(ctx, query, snap, singleCmdHelp)
+	resp, err := client.AskLocal(ctx, query, snap, singleCmdHelp, stdinSample)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "how: %v\n", err)
 		return 1
@@ -204,10 +215,15 @@ func run(args []string) int {
 		if *verbose || cfg.ShowUsage {
 			printUsage(resp.Model, resp.InputTokens, resp.OutputTokens)
 		}
-		if *noPrompt || !isInteractiveStdin() {
+		if *noPrompt {
 			return 1
 		}
-		if promptYesNo("Research online for options and instructions? [y/N]: ") {
+		promptIn, closePrompt := openPromptInput(pipedStdin)
+		if promptIn == nil {
+			return 1
+		}
+		defer closePrompt()
+		if promptYesNo(promptIn, "Research online for options and instructions? [y/N]: ") {
 			fmt.Fprintln(os.Stderr, "")
 			res, err := client.AskResearch(ctx, query, snap, resp.MissingCapabilities)
 			if err != nil {
@@ -235,31 +251,56 @@ func run(args []string) int {
 		printUsage(resp.Model, resp.InputTokens, resp.OutputTokens)
 	}
 
-	if *noPrompt || !isInteractiveStdin() {
+	if *noPrompt {
 		return 0
 	}
 
+	promptIn, closePrompt := openPromptInput(pipedStdin)
+	if promptIn == nil {
+		return 0
+	}
+	defer closePrompt()
+
 	if mutatesShellState(resp.Command) {
-		fmt.Fprintf(os.Stderr, "%sNote: this command modifies shell state — press 'c' to copy and run it in your current shell.%s\n",
+		fmt.Fprintf(os.Stderr, "%sNote: this command modifies shell state — press 'c' to copy or 'e' to edit on your prompt.%s\n",
 			ansi(color, "33"), ansi(color, "0"))
 	}
 
-	choice := promptAction()
-	switch choice {
-	case "y":
-		if logPath := strings.TrimSpace(os.Getenv("HOW_EXEC_LOG")); logPath != "" {
-			_ = os.WriteFile(logPath, []byte(resp.Command), 0o600)
+	cmdText := strings.TrimSpace(resp.Command)
+	for {
+		choice := promptAction(promptIn, !pipedStdin)
+		switch choice {
+		case "y":
+			if logPath := strings.TrimSpace(os.Getenv("HOW_EXEC_LOG")); logPath != "" {
+				_ = os.WriteFile(logPath, []byte(cmdText), 0o600)
+			}
+			return executeCommand(snap.Shell, cmdText)
+		case "c":
+			if err := copyToClipboard(cmdText); err != nil {
+				fmt.Fprintf(os.Stderr, "how: clipboard copy failed: %v\n", err)
+				return 1
+			}
+			fmt.Println("Copied command to clipboard.")
+			return 0
+		case "e":
+			// If invoked via the Zsh wrapper, push straight to Zsh's input buffer (`print -z`).
+			if editLog := strings.TrimSpace(os.Getenv("HOW_EDIT_LOG")); editLog != "" {
+				_ = os.WriteFile(editLog, []byte(cmdText), 0o600)
+				return 0
+			}
+			edited, err := editInExternalEditor(cmdText)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "how: edit failed: %v\n", err)
+				return 1
+			}
+			if edited == "" {
+				return 0
+			}
+			cmdText = edited
+			fmt.Printf("\n%s%s%s\n\n", ansi(color, "1;36"), cmdText, ansi(color, "0"))
+		default:
+			return 0
 		}
-		return executeCommand(snap.Shell, resp.Command)
-	case "c":
-		if err := copyToClipboard(resp.Command); err != nil {
-			fmt.Fprintf(os.Stderr, "how: clipboard copy failed: %v\n", err)
-			return 1
-		}
-		fmt.Println("Copied command to clipboard.")
-		return 0
-	default:
-		return 0
 	}
 }
 
@@ -318,10 +359,14 @@ func renderUnavailable(resp ai.LocalResponse, color bool) {
 	fmt.Println()
 }
 
-func promptAction() string {
-	reader := bufio.NewReader(os.Stdin)
+func promptAction(in io.Reader, allowRun bool) string {
+	reader := bufio.NewReader(in)
 	for {
-		fmt.Fprint(os.Stderr, "Run command? [y/n/c] (c=copy, default n): ")
+		if allowRun {
+			fmt.Fprint(os.Stderr, "Run command? [y/n/c/e] (c=copy, e=edit, default n): ")
+		} else {
+			fmt.Fprint(os.Stderr, "Action? [c/e/n] (c=copy, e=edit, default n): ")
+		}
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			return "n"
@@ -331,24 +376,103 @@ func promptAction() string {
 		case "", "n", "no":
 			return "n"
 		case "y", "yes":
-			return "y"
+			if allowRun {
+				return "y"
+			}
+			fmt.Fprintln(os.Stderr, "Cannot run directly because stdin was piped; choose c (copy), e (edit), or n (cancel).")
 		case "c", "copy":
 			return "c"
+		case "e", "edit":
+			return "e"
 		default:
-			fmt.Fprintln(os.Stderr, "Please enter y (run), n (cancel), or c (copy to clipboard).")
+			if allowRun {
+				fmt.Fprintln(os.Stderr, "Please enter y (run), n (cancel), c (copy), or e (edit).")
+			} else {
+				fmt.Fprintln(os.Stderr, "Please enter c (copy), e (edit), or n (cancel).")
+			}
 		}
 	}
 }
 
-func promptYesNo(prompt string) bool {
+func promptYesNo(in io.Reader, prompt string) bool {
 	fmt.Fprint(os.Stderr, prompt)
-	reader := bufio.NewReader(os.Stdin)
+	reader := bufio.NewReader(in)
 	line, err := reader.ReadString('\n')
 	if err != nil {
 		return false
 	}
 	ans := strings.ToLower(strings.TrimSpace(line))
 	return ans == "y" || ans == "yes"
+}
+
+// openPromptInput returns a reader for interactive prompts. If stdin was piped,
+// it opens /dev/tty so the user can still interactively choose c/e/n.
+func openPromptInput(pipedStdin bool) (io.Reader, func()) {
+	if !pipedStdin {
+		return os.Stdin, func() {}
+	}
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return nil, func() {}
+	}
+	return tty, func() { _ = tty.Close() }
+}
+
+func readStdinSample(r io.Reader, maxBytes int64) string {
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	truncated := false
+	if int64(len(data)) > maxBytes {
+		data = data[:maxBytes]
+		truncated = true
+	}
+	text := strings.TrimSpace(string(data))
+	if truncated && text != "" {
+		text += "\n... (truncated)"
+	}
+	return text
+}
+
+func editInExternalEditor(initial string) (string, error) {
+	editor := strings.TrimSpace(os.Getenv("VISUAL"))
+	if editor == "" {
+		editor = strings.TrimSpace(os.Getenv("EDITOR"))
+	}
+	if editor == "" {
+		editor = "vi"
+	}
+
+	tmp, err := os.CreateTemp("", "how-edit-*.sh")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmp.WriteString(initial + "\n"); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+
+	parts := strings.Fields(editor)
+	cmd := exec.Command(parts[0], append(parts[1:], tmpPath)...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+
+	edited, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(edited)), nil
 }
 
 func executeCommand(shell, command string) int {

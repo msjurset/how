@@ -62,7 +62,7 @@ func TestAskLocalRetriesOnMissingTool(t *testing.T) {
 		},
 	}
 
-	got, err := client.AskLocal(context.Background(), "list top 10 dirs", snap, "")
+	got, err := client.AskLocal(context.Background(), "list top 10 dirs", snap, "", "")
 	if err != nil {
 		t.Fatalf("AskLocal failed: %v", err)
 	}

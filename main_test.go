@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +59,16 @@ func TestRunInitConfig(t *testing.T) {
 	// With -force succeeds
 	if code := run([]string{"-init-config", "-force", "-config", p}); code != 0 {
 		t.Errorf("-init-config -force returned %d, want 0", code)
+	}
+}
+
+func TestReadStdinSample(t *testing.T) {
+	short := readStdinSample(strings.NewReader(`{"a":1}`), 64)
+	if short != `{"a":1}` {
+		t.Errorf("got %q, want %q", short, `{"a":1}`)
+	}
+	long := readStdinSample(strings.NewReader(strings.Repeat("x", 100)), 20)
+	if !strings.HasSuffix(long, "... (truncated)") {
+		t.Errorf("expected truncation suffix, got %q", long)
 	}
 }

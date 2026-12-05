@@ -100,11 +100,13 @@ func buildModelChain(primary string, fallbacks []string) []string {
 // AskLocal answers a user query strictly using locally available tools and context.
 // If singleCmdHelp is non-empty, the query is a single-command explainer (e.g. `how op`),
 // so a lean prompt is sent to minimize token usage.
+// If stdinSample is non-empty, it provides a bounded sample of piped stdin data so the
+// model can tailor a filter/pipeline command (e.g. jq, awk, sed, rg) to the exact format.
 // For action commands, it verifies every binary against snap and performs one automatic
 // corrective retry if the model references an uninstalled tool.
-func (c *Client) AskLocal(ctx context.Context, query string, snap sysctx.Snapshot, singleCmdHelp string) (LocalResponse, error) {
-	systemPrompt := buildLocalSystemPrompt(singleCmdHelp != "")
-	userPrompt := buildLocalUserPrompt(query, snap, singleCmdHelp)
+func (c *Client) AskLocal(ctx context.Context, query string, snap sysctx.Snapshot, singleCmdHelp, stdinSample string) (LocalResponse, error) {
+	systemPrompt := buildLocalSystemPrompt(singleCmdHelp != "", stdinSample != "")
+	userPrompt := buildLocalUserPrompt(query, snap, singleCmdHelp, stdinSample)
 
 	resp, err := c.callLocalJSON(ctx, systemPrompt, userPrompt)
 	if err != nil {
@@ -347,7 +349,7 @@ func parseLocalResponse(text string) (LocalResponse, error) {
 	return res, nil
 }
 
-func buildLocalSystemPrompt(isCommandExplainer bool) string {
+func buildLocalSystemPrompt(isCommandExplainer, hasStdinSample bool) string {
 	if isCommandExplainer {
 		return `You are "how", a concise terminal assistant explaining how an already-installed CLI command works on the user's machine.
 Rules:
@@ -356,6 +358,11 @@ Rules:
 - Put 3-5 realistic, directly copyable usage examples in "examples" (each as "command  # short note").
 - Leave "command" empty (this is a reference explainer, not a single command to execute right now).
 - Keep the explanation concise and terminal-friendly (no markdown headers or tables).`
+	}
+
+	stdinRule := ""
+	if hasStdinSample {
+		stdinRule = "\n9. PIPED STDIN DATA: The user piped sample data into stdin. Produce a clean filter/pipeline command (using installed tools like jq, awk, sed, rg, cut, sort, python3, etc.) that reads from stdin and transforms/extracts from that exact format."
 	}
 
 	return `You are "how", a local-first terminal assistant that tells the user how to accomplish a task using ONLY tools, utilities, scripts, and files already installed on their machine.
@@ -370,10 +377,10 @@ STRICT RULES:
    - Use mode="action" when the user wants to accomplish a concrete task (produce a single clean, ready-to-run shell command in "command", concise "explanation", and exact executable names in "tools_used").
    - Use mode="explainer" when the user is asking how an installed command or concept works in general (produce a concise "explanation" and 3-5 practical "examples", leaving "command" empty).
 7. SAFETY: If the command deletes/overwrites files, uses sudo, kills processes, or mutates system state, add a brief warning in "caveats".
-8. CONCISENESS: Keep explanations crisp and terminal-friendly (plain text, no markdown fences or headers).`
+8. CONCISENESS: Keep explanations crisp and terminal-friendly (plain text, no markdown fences or headers).` + stdinRule
 }
 
-func buildLocalUserPrompt(query string, snap sysctx.Snapshot, singleCmdHelp string) string {
+func buildLocalUserPrompt(query string, snap sysctx.Snapshot, singleCmdHelp, stdinSample string) string {
 	var b strings.Builder
 	if singleCmdHelp != "" {
 		fmt.Fprintf(&b, "OS: %s %s (%s)\nShell: %s\n", snap.OS, snap.OSVersion, snap.Arch, snap.Shell)
@@ -384,6 +391,11 @@ func buildLocalUserPrompt(query string, snap sysctx.Snapshot, singleCmdHelp stri
 
 	b.WriteString("=== LOCAL SYSTEM CONTEXT ===\n")
 	b.WriteString(snap.FormatForPrompt())
+	if stdinSample != "" {
+		b.WriteString("\n=== PIPED STDIN SAMPLE ===\n")
+		b.WriteString(stdinSample)
+		b.WriteString("\n")
+	}
 	b.WriteString("\n=== USER REQUEST ===\n")
 	b.WriteString(query)
 	return b.String()

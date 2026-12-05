@@ -45,11 +45,14 @@ make install
 - **Command & Function Explainer Mode**:
   - Pass a single installed command (e.g. `how op`, `how jq`) to get a concise usage guide grounded in `<cmd> --help` (~5x fewer input tokens than full task mode).
   - With the optional Zsh wrapper, also explains your own custom Zsh functions and aliases (e.g. `how mybrewapps`, `how what`).
-- **Interactive `[y/n/c]` Action Prompt**:
+- **Interactive `[y/n/c/e]` Action Prompt**:
   - `y` — Execute the command in `$SHELL` in your current working directory (and add it to live Zsh history via the Zsh wrapper so Up Arrow immediately recalls it).
   - `n` — Cancel without executing (default on Enter).
   - `c` — Copy the command to your system clipboard (`pbcopy` on macOS; `wl-copy`, `xclip`, or `xsel` on Linux).
-  - Automatically warns when a command modifies shell state (`cd`, `export`, `source`, `alias`) and suggests `c`.
+  - `e` — Edit before running: with the Zsh wrapper, pushes the command straight onto your live Zsh input buffer (`print -z`) ready to tweak and hit Enter; otherwise opens `$VISUAL`/`$EDITOR`.
+  - Automatically warns when a command modifies shell state (`cd`, `export`, `source`, `alias`) and suggests `c` or `e`.
+- **Pipe-Aware Data Sampling**:
+  - Pipe sample data into `how` (e.g. `curl -s https://api.example.com | how 'extract all unique emails'`) — `how` samples the first 2 KB of stdin so the model generates an exact `jq`/`awk`/`sed`/`rg` filter for your actual data shape, and prompts `[c/e/n]` via `/dev/tty`.
 - **Honest Local-Gap Detection + Online Research**:
   - When a task cannot be done locally, explains what is missing, lists external options with install hints, and prompts `[y/N]` to run Google Search-grounded online research.
 - **1Password + Keychain Integration**:

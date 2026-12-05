@@ -1,0 +1,11 @@
+Third-Party Notices
+===================
+
+how is built exclusively using the Go standard library and has zero external
+third-party Go module dependencies.
+
+Runtime integrations (optional, invoked as external user-installed binaries if
+present on PATH):
+- 1Password CLI (`op`) for op:// secret reference resolution
+- macOS `security` / Linux `secret-tool` for platform keychain caching
+- macOS `pbcopy` / Linux `wl-copy`, `xclip`, `xsel` for clipboard support

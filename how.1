@@ -1,0 +1,187 @@
+.TH HOW 1 "December 2026" "how 0.1.0" "User Commands"
+.SH NAME
+how \- local-context AI command assistant and explainer
+.SH SYNOPSIS
+.B how
+[\fIflags\fR]
+\fIquery\fR ...
+.SH DESCRIPTION
+.B how
+answers how to accomplish a system task—or how an installed command, alias, or
+shell function works—strictly using the tools, utilities, scripts, and files
+already available on your machine.
+.PP
+Before querying the model, \fBhow\fR concurrently collects a bounded snapshot of
+your current session: OS and version, shell, working directory contents, git
+branch, project targets (\fIMakefile\fR, \fIpackage.json\fR), non-secret
+environment variables (names matching secret/key/token/password patterns are
+redacted to key names only), active shell aliases that shadow \fB$PATH\fR
+binaries (such as \fBls=eza\fR), installed \fB$PATH\fR executables, and macOS
+applications in \fI/Applications\fR.
+.PP
+Every executable referenced in a suggested action command is verified locally
+against \fB$PATH\fR and shell builtins. If an uninstalled binary is referenced,
+\fBhow\fR automatically retries once with a correction or reports the task as
+locally unavailable.
+.PP
+When a task cannot be accomplished with local tools, \fBhow\fR explains what is
+missing, lists external options with install hints, and prompts \fB[y/N]\fR to
+run Google Search-grounded online research.
+.PP
+When a single installed command, alias, or shell function is passed (for example
+\fBhow op\fR), \fBhow\fR switches to command-explainer mode, grounding the
+explanation in \fI<cmd> --help\fR or the live Zsh definition.
+.PP
+When a runnable command is produced, \fBhow\fR displays the explanation, command,
+tools used, and any safety warnings, then prompts:
+.RS
+.TP
+.B y
+Execute the command via \fB$SHELL -c\fR in the current directory. When invoked
+through the optional Zsh wrapper, the executed command is also pushed into your
+live Zsh history (\fBprint -s\fR) so Up Arrow recalls it immediately.
+.TP
+.B n
+Cancel and exit without running anything (default on Enter).
+.TP
+.B c
+Copy the command to the system clipboard (\fBpbcopy\fR on macOS; \fBwl-copy\fR,
+\fBxclip\fR, or \fBxsel\fR on Linux).
+.RE
+.SH OPTIONS
+.TP
+.B \-config \fIpath\fR
+Path to config file (default \fI~/.config/how/config.toml\fR).
+.TP
+.B \-init-config
+Create the default config file at \fI~/.config/how/config.toml\fR.
+.TP
+.B \-force
+Overwrite an existing config file when used with \fB\-init-config\fR.
+.TP
+.B \-auth \fI[ref|key]\fR
+Resolve a 1Password \fBop://\fR reference (triggering biometric unlock) or store
+a raw Gemini API key in the system keychain under service \fBhow\fR.
+.TP
+.B \-clear-auth
+Remove the cached Gemini API key and saved 1Password reference from the system
+keychain.
+.TP
+.B \-model \fIname\fR
+Override the Gemini model for this invocation.
+.TP
+.B \-research
+Skip local-only mode and perform Google Search-grounded online research.
+.TP
+.B \-cmd
+Print only the generated command to stdout without interactive prompting.
+.TP
+.B \-no-prompt
+Print the explanation and command without interactive prompting.
+.TP
+.B \-json
+Output the structured JSON response (disables interactive prompts).
+.TP
+.B \-v
+Print collected context summary, model used, and token usage to stderr.
+.TP
+.B \-completion \fIshell\fR
+Print shell completion script for \fBzsh\fR or \fBbash\fR.
+.TP
+.B \-version
+Print version and exit.
+.SH CONFIGURATION
+\fBhow\fR reads \fI~/.config/how/config.toml\fR (or
+\fI$XDG_CONFIG_HOME/how/config.toml\fR). Supported keys:
+.TP
+.B api_key
+Raw Gemini API key or 1Password reference (e.g.
+\fB"op://Private/Gemini API Key/credential"\fR).
+.TP
+.B model
+Primary model for local-only queries (default \fB"gemini-4-hydrogen"\fR).
+.TP
+.B fallback_models
+Array of fast-failover models (default
+\fB["gemini-2.5-flash", "gemini-3.1-pro-preview"]\fR).
+.TP
+.B research_model
+Model used for search-grounded online research (default
+\fB"gemini-4-hydrogen"\fR).
+.TP
+.B max_output_tokens
+Maximum output tokens per request (default \fB2048\fR).
+.TP
+.B max_dir_entries
+Maximum current-directory entries included in context (default \fB80\fR).
+.TP
+.B max_path_tools
+Maximum \fB$PATH\fR tools included in context (default \fB1500\fR).
+.TP
+.B timeout_seconds
+Per-model HTTP timeout in seconds (default \fB25\fR).
+.TP
+.B show_usage
+If \fBtrue\fR, print model name and token counts to stderr after each query.
+.SH ENVIRONMENT
+.TP
+.B HOW_API_KEY, GEMINI_PAID_API_KEY, GEMINI_API_KEY
+API key or \fBop://\fR reference (checked after keychain cache).
+.TP
+.B HOW_OP_REF, GEMINI_OP_REF
+1Password secret reference used as fallback when resolving via \fBop\fR.
+.TP
+.B XDG_CONFIG_HOME
+Overrides the base directory for \fIhow/config.toml\fR.
+.TP
+.B NO_COLOR
+Disables ANSI color output when set to any non-empty value.
+.TP
+.B HOW_ALIASES, HOW_SHELL_CONTEXT, HOW_SINGLE_SHELL_DEF, HOW_EXEC_LOG
+Optional integration variables populated by the Zsh wrapper
+(\fI~/.zsh.d/how.zsh\fR) to pass live interactive aliases, custom functions,
+single-token shell definitions, and to record \fBy\fR-executed commands into
+interactive shell history.
+.SH EXIT STATUS
+.TP
+.B 0
+Success (or user cancelled at the interactive prompt). When executing a command
+via \fBy\fR, \fBhow\fR exits with the executed command's exit status.
+.TP
+.B 1
+Runtime error, missing API key, or task not achievable locally in non-interactive
+mode.
+.TP
+.B 2
+Invalid CLI flags or missing query.
+.SH EXAMPLES
+.nf
+# Ask how to accomplish a task using installed tools
+how 'I want to list top 10 most recently modified directories'
+
+# Unquoted queries work too
+how find all files larger than 50MB in this directory
+
+# Explain an installed CLI tool or custom Zsh function
+how op
+how mybrewapps
+
+# Print only the command (scriptable)
+how -cmd 'count lines of Go code in this repo'
+
+# Go straight to search-grounded online research
+how -research 'batch convert HEIC photos to AVIF on macOS'
+.fi
+.SH FILES
+.TP
+.I ~/.config/how/config.toml
+User configuration file.
+.TP
+.I ~/.zsh.d/how.zsh
+Optional interactive Zsh wrapper for live alias/function context and history
+recording.
+.SH SEE ALSO
+.BR swhatis (1),
+.BR op (1)
+.SH AUTHOR
+Mark Sjurseth

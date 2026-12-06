@@ -322,8 +322,9 @@ func (s Snapshot) FindMissingTools(command string, declaredTools []string) []str
 }
 
 // ExtractCommandBinaries parses top-level executable names from a shell command line.
-// It handles pipelines, logical operators, semicolons, env assignments, and wrapper commands.
+// It handles pipelines, logical operators, semicolons, env assignments, heredocs, and wrapper commands.
 func ExtractCommandBinaries(cmd string) []string {
+	cmd = stripHeredocBodies(cmd)
 	tokens := splitShellTokens(cmd)
 	var bins []string
 	expectCmd := true
@@ -398,6 +399,36 @@ func ExtractCommandBinaries(cmd string) []string {
 		expectCmd = false
 	}
 	return bins
+}
+
+// stripHeredocBodies removes lines inside <<EOF ... EOF heredoc blocks so
+// embedded YAML/JSON/script content is not parsed as top-level shell binaries.
+func stripHeredocBodies(cmd string) string {
+	lines := strings.Split(cmd, "\n")
+	var out []string
+	var delim string
+	for _, line := range lines {
+		if delim != "" {
+			if strings.TrimSpace(line) == delim {
+				delim = ""
+			}
+			continue
+		}
+		out = append(out, line)
+		if idx := strings.Index(line, "<<"); idx >= 0 {
+			rest := strings.TrimSpace(line[idx+2:])
+			rest = strings.TrimPrefix(rest, "-")
+			rest = strings.TrimSpace(rest)
+			if rest != "" && !strings.HasPrefix(rest, "<") {
+				tok := strings.Fields(rest)[0]
+				tok = strings.Trim(tok, `"'`)
+				if tok != "" {
+					delim = tok
+				}
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func wrapperFlagTakesArg(wrapper, flag string) bool {

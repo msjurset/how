@@ -36,6 +36,11 @@ func TestExtractCommandBinaries(t *testing.T) {
 			cmd:  `for f in *.txt; do grep "hello" "$f"; done`,
 			want: []string{"grep"},
 		},
+		{
+			name: "heredoc YAML ignored",
+			cmd: "cat <<'EOF' > ~/Desktop/.sortie.yaml\nrules:\n  - name: pngs\n    action:\n      type: move\nEOF\nsortie watch ~/Desktop",
+			want: []string{"cat", "sortie"},
+		},
 	}
 
 	for _, tc := range tests {

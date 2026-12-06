@@ -19,7 +19,7 @@ import (
 	"github.com/msjurset/how/internal/sysctx"
 )
 
-var version = "0.2.1"
+var version = "0.3.0"
 
 const maxStdinSampleBytes = 2048
 
@@ -307,7 +307,7 @@ func run(args []string) int {
 func renderAction(resp ai.LocalResponse, color bool) {
 	fmt.Println(strings.TrimSpace(resp.Explanation))
 	fmt.Println()
-	fmt.Printf("%s%s%s\n", ansi(color, "1;36"), strings.TrimSpace(resp.Command), ansi(color, "0"))
+	fmt.Println(highlightCommand(strings.TrimSpace(resp.Command), color))
 	if len(resp.ToolsUsed) > 0 {
 		fmt.Printf("%sTools: %s%s\n", ansi(color, "2"), strings.Join(resp.ToolsUsed, ", "), ansi(color, "0"))
 	}
@@ -318,6 +318,132 @@ func renderAction(resp ai.LocalResponse, color bool) {
 		}
 	}
 	fmt.Println()
+}
+
+// highlightCommand applies lightweight ANSI syntax highlighting to shell commands
+// and embedded YAML/JSON heredoc blocks when color is enabled.
+func highlightCommand(cmd string, color bool) string {
+	if !color {
+		return cmd
+	}
+	lines := strings.Split(cmd, "\n")
+	var out []string
+	var delim string
+	heredocLang := ""
+
+	for _, line := range lines {
+		if delim != "" {
+			if strings.TrimSpace(line) == delim {
+				out = append(out, ansi(true, "35")+line+ansi(true, "0"))
+				delim = ""
+				heredocLang = ""
+				continue
+			}
+			switch heredocLang {
+			case "yaml":
+				out = append(out, highlightYAMLLine(line))
+			case "json":
+				out = append(out, highlightJSONLine(line))
+			default:
+				out = append(out, ansi(true, "32")+line+ansi(true, "0"))
+			}
+			continue
+		}
+
+		out = append(out, highlightShellLine(line))
+		if idx := strings.Index(line, "<<"); idx >= 0 {
+			rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line[idx+2:]), "-"))
+			if rest != "" && !strings.HasPrefix(rest, "<") {
+				tok := strings.Trim(strings.Fields(rest)[0], `"'`)
+				if tok != "" {
+					delim = tok
+					lower := strings.ToLower(line)
+					switch {
+					case strings.Contains(lower, ".yaml") || strings.Contains(lower, ".yml"):
+						heredocLang = "yaml"
+					case strings.Contains(lower, ".json"):
+						heredocLang = "json"
+					default:
+						heredocLang = "yaml"
+					}
+				}
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func highlightShellLine(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "#") {
+		return "\033[2m" + line + "\033[0m"
+	}
+	return "\033[1;36m" + line + "\033[0m"
+}
+
+func highlightYAMLLine(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return line
+	}
+	if strings.HasPrefix(trimmed, "#") {
+		return "\033[2m" + line + "\033[0m"
+	}
+	// Preserve leading indentation
+	leadLen := len(line) - len(strings.TrimLeft(line, " \t"))
+	lead := line[:leadLen]
+	rest := line[leadLen:]
+
+	dashPrefix := ""
+	if strings.HasPrefix(rest, "- ") {
+		dashPrefix = "\033[35m-\033[0m "
+		rest = rest[2:]
+	}
+
+	if colon := strings.IndexByte(rest, ':'); colon > 0 && (colon+1 == len(rest) || rest[colon+1] == ' ') {
+		key := rest[:colon]
+		val := rest[colon+1:]
+		coloredVal := colorYAMLValue(val)
+		return lead + dashPrefix + "\033[36m" + key + "\033[0m:" + coloredVal
+	}
+	return lead + dashPrefix + colorYAMLValue(rest)
+}
+
+func colorYAMLValue(val string) string {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return val
+	}
+	// Inline comment
+	comment := ""
+	if idx := strings.Index(val, " #"); idx >= 0 {
+		comment = "\033[2m" + val[idx:] + "\033[0m"
+		val = val[:idx]
+		trimmed = strings.TrimSpace(val)
+	}
+	leadSpace := ""
+	if strings.HasPrefix(val, " ") {
+		leadSpace = " "
+	}
+	switch {
+	case trimmed == "true" || trimmed == "false" || trimmed == "null":
+		return leadSpace + "\033[33m" + trimmed + "\033[0m" + comment
+	case strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]"):
+		return leadSpace + "\033[32m" + trimmed + "\033[0m" + comment
+	default:
+		return leadSpace + "\033[32m" + trimmed + "\033[0m" + comment
+	}
+}
+
+func highlightJSONLine(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return line
+	}
+	if colon := strings.Index(line, `":`); colon > 0 {
+		return "\033[36m" + line[:colon+1] + "\033[0m:" + "\033[32m" + line[colon+2:] + "\033[0m"
+	}
+	return "\033[32m" + line + "\033[0m"
 }
 
 func renderExplainer(resp ai.LocalResponse, color bool) {

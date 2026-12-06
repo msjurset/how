@@ -230,7 +230,7 @@ how() {
   if [[ -n "$exec_log" ]]; then
     if [[ -s "$exec_log" ]]; then
       local executed_cmd=$(<"$exec_log")
-      [[ -n "$executed_cmd" ]] && print -s -- "$executed_cmd"
+      [[ -n "$executed_cmd" ]] && print -rs -- "$executed_cmd"
     fi
     rm -f "$exec_log"
   fi

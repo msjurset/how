@@ -19,7 +19,7 @@ import (
 	"github.com/msjurset/how/internal/sysctx"
 )
 
-var version = "0.2.0"
+var version = "0.2.1"
 
 const maxStdinSampleBytes = 2048
 
